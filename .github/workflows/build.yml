@@ -1,0 +1,430 @@
+# Aura Core - builds the whole Android app and gives you an APK.
+# Save this file in your GitHub repository as:  .github/workflows/build.yml
+name: Build Aura Core APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create project files
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/aura/core app/src/main/res/layout app/src/main/res/drawable app/src/main/assets
+          cat > settings.gradle <<'EOF_SETTINGS'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'AuraCore'
+          include ':app'
+          EOF_SETTINGS
+          cat > build.gradle <<'EOF_ROOTGRADLE'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          EOF_ROOTGRADLE
+          cat > gradle.properties <<'EOF_PROPS'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          EOF_PROPS
+          cat > app/build.gradle <<'EOF_APPGRADLE'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.aura.core'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.aura.core'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF_APPGRADLE
+          cat > app/src/main/AndroidManifest.xml <<'EOF_MANIFEST'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="Aura Core"
+                  android:theme="@style/Theme.AppCompat.NoActionBar"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="auracore" android:host="send" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_MANIFEST
+          cat > app/src/main/java/com/aura/core/MainActivity.kt <<'EOF_KOTLIN'
+          package com.aura.core
+
+          import android.content.Intent
+          import android.os.Bundle
+          import android.view.View
+          import android.view.WindowManager
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import androidx.appcompat.app.AppCompatActivity
+          import org.json.JSONObject
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var dash: WebView
+              private lateinit var webA: WebView
+              private lateinit var webB: WebView
+              private lateinit var input: EditText
+              private lateinit var bridgeBox: LinearLayout
+              private lateinit var bridgeJs: String
+              private var turn = 0
+              private val maxTurns = 6
+              private var lastReply = ""
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+                  bridgeJs = assets.open("bridge.js").bufferedReader().use { it.readText() }
+
+                  dash = findViewById(R.id.dash)
+                  webA = findViewById(R.id.webA)
+                  webB = findViewById(R.id.webB)
+                  input = findViewById(R.id.input)
+                  bridgeBox = findViewById(R.id.bridgeBox)
+
+                  dash.settings.javaScriptEnabled = true
+                  dash.loadUrl("file:///android_asset/dashboard.html")
+
+                  setup(webA, "https://gemini.google.com")
+                  setup(webB, "https://chatgpt.com")
+                  webA.addJavascriptInterface(Bridge(true), "Aura")
+                  webB.addJavascriptInterface(Bridge(false), "Aura")
+
+                  findViewById<Button>(R.id.tabDash).setOnClickListener { showDash() }
+                  findViewById<Button>(R.id.tabBridge).setOnClickListener { showBridge() }
+                  findViewById<Button>(R.id.sendBtn).setOnClickListener { startChat(input.text.toString()) }
+                  findViewById<Button>(R.id.shareBtn).setOnClickListener { shareLast() }
+
+                  handleIncoming(intent)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  handleIncoming(intent)
+              }
+
+              private fun setup(w: WebView, url: String) {
+                  w.settings.javaScriptEnabled = true
+                  w.settings.domStorageEnabled = true
+                  w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "")
+                  w.webViewClient = object : WebViewClient() {
+                      override fun onPageFinished(view: WebView?, u: String?) {
+                          view?.evaluateJavascript(bridgeJs, null)
+                      }
+                  }
+                  w.loadUrl(url)
+              }
+
+              private fun showDash() {
+                  dash.visibility = View.VISIBLE
+                  bridgeBox.visibility = View.INVISIBLE
+              }
+
+              private fun showBridge() {
+                  dash.visibility = View.INVISIBLE
+                  bridgeBox.visibility = View.VISIBLE
+              }
+
+              private fun js(w: WebView, code: String) {
+                  w.evaluateJavascript(code, null)
+              }
+
+              private fun log(text: String) {
+                  js(dash, "addLog(" + JSONObject.quote(text) + ")")
+              }
+
+              private fun startChat(text: String) {
+                  if (text.isBlank()) return
+                  turn = 0
+                  js(dash, "setQueue(1);setStatus(98)")
+                  log("Chat started")
+                  showBridge()
+                  js(webA, "window.auraSend(" + JSONObject.quote(text) + ")")
+              }
+
+              private fun shareLast() {
+                  if (lastReply.isBlank()) return
+                  val send = Intent(Intent.ACTION_SEND)
+                  send.type = "text/plain"
+                  send.putExtra(Intent.EXTRA_TEXT, lastReply)
+                  startActivity(Intent.createChooser(send, "Send to app"))
+              }
+
+              private fun handleIncoming(i: Intent?) {
+                  if (i == null) return
+                  var text: String? = null
+                  if (i.action == Intent.ACTION_SEND) {
+                      text = i.getStringExtra(Intent.EXTRA_TEXT)
+                  } else if (i.action == Intent.ACTION_VIEW) {
+                      text = i.data?.getQueryParameter("text")
+                  }
+                  if (!text.isNullOrBlank()) {
+                      input.setText(text)
+                      startChat(text)
+                  }
+              }
+
+              inner class Bridge(private val fromA: Boolean) {
+                  @JavascriptInterface
+                  fun onReply(reply: String) {
+                      runOnUiThread {
+                          lastReply = reply
+                          turn++
+                          log((if (fromA) "AI One" else "AI Two") + " replied")
+                          if (turn < maxTurns) {
+                              val target = if (fromA) webB else webA
+                              js(target, "window.auraSend(" + JSONObject.quote(reply) + ")")
+                          } else {
+                              js(dash, "setQueue(0)")
+                              log("Finished " + maxTurns + " turns")
+                          }
+                      }
+                  }
+              }
+          }
+          EOF_KOTLIN
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF_LAYOUT'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:background="@drawable/bg_space">
+
+              <FrameLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1">
+
+                  <WebView
+                      android:id="@+id/dash"
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent" />
+
+                  <LinearLayout
+                      android:id="@+id/bridgeBox"
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent"
+                      android:orientation="vertical"
+                      android:background="@drawable/bg_space"
+                      android:padding="8dp"
+                      android:visibility="invisible">
+
+                      <WebView
+                          android:id="@+id/webA"
+                          android:layout_width="match_parent"
+                          android:layout_height="0dp"
+                          android:layout_weight="1"
+                          android:layout_marginBottom="6dp"
+                          android:background="@drawable/neon_frame_cyan" />
+
+                      <WebView
+                          android:id="@+id/webB"
+                          android:layout_width="match_parent"
+                          android:layout_height="0dp"
+                          android:layout_weight="1"
+                          android:layout_marginBottom="6dp"
+                          android:background="@drawable/neon_frame_purple" />
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="horizontal">
+
+                          <EditText
+                              android:id="@+id/input"
+                              android:layout_width="0dp"
+                              android:layout_height="wrap_content"
+                              android:layout_weight="1"
+                              android:hint="Type the first message..."
+                              android:textColor="#D8F6FF"
+                              android:textColorHint="#7AA4C4"
+                              android:background="@drawable/neon_frame_cyan"
+                              android:padding="12dp" />
+
+                          <Button
+                              android:id="@+id/sendBtn"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="START"
+                              android:textColor="#04061A"
+                              android:background="@drawable/neon_button"
+                              android:layout_marginStart="6dp" />
+
+                          <Button
+                              android:id="@+id/shareBtn"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="SHARE"
+                              android:textColor="#04061A"
+                              android:background="@drawable/neon_button"
+                              android:layout_marginStart="6dp" />
+                      </LinearLayout>
+                  </LinearLayout>
+              </FrameLayout>
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="horizontal"
+                  android:padding="6dp">
+
+                  <Button
+                      android:id="@+id/tabDash"
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_weight="1"
+                      android:text="DASHBOARD"
+                      android:textColor="#04061A"
+                      android:background="@drawable/neon_button" />
+
+                  <Button
+                      android:id="@+id/tabBridge"
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_weight="1"
+                      android:layout_marginStart="6dp"
+                      android:text="BRIDGE"
+                      android:textColor="#04061A"
+                      android:background="@drawable/neon_button" />
+              </LinearLayout>
+          </LinearLayout>
+          EOF_LAYOUT
+          cat > app/src/main/res/drawable/bg_space.xml <<'EOF_BGSPACE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:type="radial"
+                  android:gradientRadius="900"
+                  android:startColor="#12104A"
+                  android:endColor="#02030C" />
+          </shape>
+          EOF_BGSPACE
+          cat > app/src/main/res/drawable/neon_frame_cyan.xml <<'EOF_FRAMECYAN'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#CC0A1230" />
+              <stroke android:width="2dp" android:color="#19E6FF" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF_FRAMECYAN
+          cat > app/src/main/res/drawable/neon_frame_purple.xml <<'EOF_FRAMEPURPLE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#CC0A1230" />
+              <stroke android:width="2dp" android:color="#B24BFF" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF_FRAMEPURPLE
+          cat > app/src/main/res/drawable/neon_button.xml <<'EOF_BUTTON'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:angle="0"
+                  android:startColor="#19E6FF"
+                  android:endColor="#B24BFF" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF_BUTTON
+          cat > app/src/main/assets/dashboard.html <<'EOF_DASH'
+          <!DOCTYPE html>
+          <html lang='en'>
+          <head>
+          <meta charset='UTF-8'>
+          <meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>
+          <title>Aura Core Dashboard</title>
+          <style>
+            :root { --cyan:#19e6ff; --purple:#b24bff; --pink:#ff4fd8; --text:#d8f6ff; --muted:#7aa4c4; }
+            * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+            html, body { min-height:100%; }
+            body { background:radial-gradient(circle at 25% 5%, #1a1470 0%, #04061a 55%, #02030c 100%); color:var(--text); font-family:'Segoe UI', Roboto, sans-serif; overflow-x:hidden; }
+            .floor { position:fixed; left:-50%; right:-50%; bottom:0; height:55%; background-image:linear-gradient(rgba(25,230,255,.18) 1px, transparent 1px), linear-gradient(90deg, rgba(178,75,255,.18) 1px, transparent 1px); background-size:40px 40px; transform:perspective(380px) rotateX(62deg); transform-origin:bottom; pointer-events:none; -webkit-mask-image:linear-gradient(transparent, #000); mask-image:linear-gradient(transparent, #000); }
+            .scene { perspective:1000px; padding:14px 12px 30px; position:relative; }
+            .panel { transform-style:preserve-3d; will-change:transform; }
+            .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; transform:translateZ(20px); }
+            .brand { font-weight:800; letter-spacing:4px; color:var(--cyan); text-shadow:0 0 14px var(--cyan); }
+            .brand small { display:block; font-size:9px; letter-spacing:2px; color:var(--muted); font-weight:400; }
+            .badge { font-size:10px; padding:5px 9px; border-radius:20px; border:1px solid var(--purple); color:var(--purple); box-shadow:0 0 12px rgba(178,75,255,.6); }
+            .row { display:flex; gap:8px; margin-bottom:12px; transform:translateZ(35px); transform-style:preserve-3d; }
+            .stat { flex:1; padding:9px 10px; border-radius:10px; background:rgba(10,18,48,.8); border:1px solid rgba(25,230,255,.5); box-shadow:0 0 16px rgba(25,230,255,.3), inset 0 0 14px rgba(25,230,255,.1); font-size:10px; color:var(--muted); }
+            .stat b { display:block; color:var(--cyan); font-size:13px; margin-top:3px; }
+            .card { background:rgba(10,18,48,.78); border-radius:14px; padding:14px; margin-bottom:14px; border:1px solid rgba(178,75,255,.55); box-shadow:0 0 24px rgba(178,75,255,.3), inset 0 0 20px rgba(25,230,255,.07); transform:translateZ(30px); transform-style:preserve-3d; }
+            .card h3 { font-size:11px; letter-spacing:2px; color:var(--cyan); text-transform:uppercase; margin-bottom:10px; transform:translateZ(10px); }
+            .orb3d { width:150px; height:150px; margin:34px auto 38px; position:relative; transform-style:preserve-3d; animation:float 4s ease-in-out infinite; }
+            .core { position:absolute; inset:38px; border-radius:50%; background:radial-gradien
