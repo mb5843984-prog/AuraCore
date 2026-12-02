@@ -8,7 +8,16 @@ on:
     branches: [ main, master ]
 
 jobs:
-  
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -419,9 +428,168 @@ jobs:
             .card h3 { font-size:11px; letter-spacing:2px; color:var(--cyan); text-transform:uppercase; margin-bottom:10px; transform:translateZ(10px); }
             .orb3d { width:150px; height:150px; margin:34px auto 38px; position:relative; transform-style:preserve-3d; animation:float 4s ease-in-out infinite; }
             .core { position:absolute; inset:38px; border-radius:50%; background:radial-gradien
-    - name: Upload APK
-      uses: actions/upload-artifact@v4
-      with:
-        name: app-release
-        path: app/build/outputs/apk/release/app-release.apk
+            .ring { position:absolute; inset:0; border-radius:50%; border:3px solid var(--cyan); box-shadow:0 0 16px var(--cyan), inset 0 0 16px var(--cyan); }
+            .r1 { animation:spinX 6s linear infinite; }
+            .r2 { inset:-14px; border-color:var(--purple); box-shadow:0 0 16px var(--purple), inset 0 0 16px var(--purple); animation:spinY 8s linear infinite; }
+            .r3 { inset:-28px; border-color:var(--pink); border-style:dashed; box-shadow:0 0 14px var(--pink); animation:spinZ 12s linear infinite; }
+            @keyframes spinX { from { transform:rotateX(70deg) rotateZ(0deg); } to { transform:rotateX(70deg) rotateZ(360deg); } }
+            @keyframes spinY { from { transform:rotateY(70deg) rotateZ(0deg); } to { transform:rotateY(70deg) rotateZ(360deg); } }
+            @keyframes spinZ { from { transform:rotateX(35deg) rotateY(35deg) rotateZ(0deg); } to { transform:rotateX(35deg) rotateY(35deg) rotateZ(-360deg); } }
+            @keyframes float { 50% { transform:translateY(-8px) translateZ(40px); } }
+            .orb-label { text-align:center; font-size:12px; color:var(--muted); transform:translateZ(25px); }
+            .orb-label b { display:block; color:var(--pink); text-shadow:0 0 10px var(--pink); letter-spacing:2px; font-size:15px; }
+            .bar { height:9px; border-radius:8px; background:rgba(255,255,255,.08); overflow:hidden; margin-top:10px; }
+            .bar > div { height:100%; width:98%; background:linear-gradient(90deg, var(--cyan), var(--purple), var(--pink)); box-shadow:0 0 12px var(--cyan); transition:width .6s; }
+            .flow { display:flex; align-items:center; gap:4px; transform-style:preserve-3d; }
+            .node { flex:1; text-align:center; font-size:10px; padding:10px 2px; border-radius:10px; border:1px solid var(--purple); background:rgba(178,75,255,.12); box-shadow:0 0 14px rgba(178,75,255,.55); transform:translateZ(45px); }
+            .arrow { color:var(--cyan); text-shadow:0 0 8px var(--cyan); animation:go 1.3s ease-in-out infinite; transform:translateZ(45px); }
+            @keyframes go { 50% { transform:translateZ(45px) translateX(4px); opacity:.35; } }
+            .sub { display:flex; gap:6px; margin-top:8px; transform-style:preserve-3d; }
+            .sub .node { font-size:9px; transform:translateZ(30px); border-color:var(--cyan); background:rgba(25,230,255,.08); box-shadow:0 0 12px rgba(25,230,255,.45); }
+            canvas { width:100%; height:80px; display:block; }
+            .log { font-size:11px; color:var(--muted); line-height:1.7; min-height:78px; }
+            .log span { color:var(--cyan); }
+          </style>
+          </head>
+          <body>
+          <div class='floor'></div>
+          <div class='scene'>
+            <div class='panel' id='panel'>
+              <div class='head'>
+                <div class='brand'>AURA CORE<small>AI AUTOMATION BRIDGE</small></div>
+                <div class='badge'>ENCRYPTED</div>
+              </div>
+              <div class='row'>
+                <div class='stat'>Task Queue<b id='queue'>0 Active</b></div>
+                <div class='stat'>Active Agent<b id='agent'>ELARA</b></div>
+                <div class='stat'>Security<b>SECURE</b></div>
+              </div>
+              <div class='card'>
+                <h3>Real-Time Analytics</h3>
+                <div class='orb3d'><div class='core'></div><div class='ring r1'></div><div class='ring r2'></div><div class='ring r3'></div></div>
+                <div class='orb-label'><b>AURA_CORE</b><span id='status'>Automation Status: Peak (98%)</span></div>
+                <div class='bar'><div id='fill'></div></div>
+              </div>
+              <div class='card'>
+                <h3>System Integration</h3>
+                <div class='flow'>
+                  <div class='node'>AI AGENT</div><div class='arrow'>&#10140;</div>
+                  <div class='node'>OPTIMIZATION</div><div class='arrow'>&#10140;</div>
+                  <div class='node'>TASK EXECUTION</div><div class='arrow'>&#10140;</div>
+                  <div class='node'>LEARNING</div>
+                </div>
+                <div class='sub'>
+                  <div class='node'>KNOWLEDGE GRAPH</div><div class='node'>PREDICTIVE ANALYTICS</div><div class='node'>NETWORK SYNC</div>
+                </div>
+              </div>
+              <div class='card'>
+                <h3>Agent Efficiency</h3><canvas id='g1' width='320' height='80'></canvas>
+              </div>
+              <div class='card'>
+                <h3>CPU Load</h3><canvas id='g2' width='320' height='80'></canvas>
+              </div>
+              <div class='card'>
+                <h3>Live Bridge Log</h3><div class='log' id='log'><div><span>&gt;</span> System ready</div></div>
+              </div>
+            </div>
+          </div>
+          <script>
+            var panel = document.getElementById('panel');
+            var rx = 6, ry = -8, touching = false;
+            function tick(t) {
+              if (!touching) { ry = -8 + Math.sin(t / 2500) * 6; rx = 6 + Math.cos(t / 3100) * 3; }
+              panel.style.transform = 'rotateX(' + rx + 'deg) rotateY(' + ry + 'deg)';
+              requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+            document.addEventListener('touchmove', function (e) {
+              touching = true;
+              var p = e.touches[0];
+              ry = ((p.clientX / window.innerWidth) - 0.5) * 30;
+              rx = 6 - ((p.clientY / window.innerHeight) - 0.5) * 16;
+            }, { passive: true });
+            document.addEventListener('touchend', function () { touching = false; });
 
+            function drawGraph(id, color) {
+              var cv = document.getElementById(id), c = cv.getContext('2d');
+              var w = cv.width, h = cv.height, pts = [];
+              for (var i = 0; i < 40; i++) { pts.push(0.3 + Math.random() * 0.5); }
+              setInterval(function () {
+                var next = pts[pts.length - 1] + (Math.random() - 0.5) * 0.35;
+                pts.shift();
+                pts.push(Math.max(0.1, Math.min(0.95, next)));
+                c.clearRect(0, 0, w, h);
+                c.strokeStyle = color; c.shadowColor = color; c.shadowBlur = 8; c.lineWidth = 2;
+                c.beginPath();
+                for (var j = 0; j < pts.length; j++) {
+                  var x = j * (w / (pts.length - 1)), y = h - pts[j] * h;
+                  if (j === 0) { c.moveTo(x, y); } else { c.lineTo(x, y); }
+                }
+                c.stroke();
+              }, 350);
+            }
+            drawGraph('g1', '#b24bff');
+            drawGraph('g2', '#19e6ff');
+
+            window.setQueue = function (n) { document.getElementById('queue').textContent = n + ' Active'; };
+            window.setAgent = function (name) { document.getElementById('agent').textContent = name; };
+            window.setStatus = function (p) {
+              document.getElementById('status').textContent = 'Automation Status: ' + (p >= 90 ? 'Peak' : 'Running') + ' (' + p + '%)';
+              document.getElementById('fill').style.width = p + '%';
+            };
+            window.addLog = function (text) {
+              var log = document.getElementById('log');
+              var d = document.createElement('div');
+              d.innerHTML = '<span>&gt;</span> ';
+              d.appendChild(document.createTextNode(text));
+              log.appendChild(d);
+              while (log.children.length > 4) { log.removeChild(log.firstChild); }
+            };
+          </script>
+          </body>
+          </html>
+          EOF_DASH
+          cat > app/src/main/assets/bridge.js <<'EOF_BRIDGE'
+          (function () {
+            var INPUT_SELECTOR = 'textarea, div[contenteditable="true"]';
+            var SEND_SELECTOR = 'button[type="submit"], button[aria-label*="Send"]';
+            var REPLY_SELECTOR = '[data-message-author-role="assistant"], message-content';
+
+            function lastReplyText() {
+              var items = document.querySelectorAll(REPLY_SELECTOR);
+              return items.length ? items[items.length - 1].innerText : '';
+            }
+
+            window.auraSend = function (text) {
+              var box = document.querySelector(INPUT_SELECTOR);
+              if (!box) { return; }
+              box.focus();
+              document.execCommand('insertText', false, text);
+              setTimeout(function () {
+                var btn = document.querySelector(SEND_SELECTOR);
+                if (btn) { btn.click(); }
+                var last = '';
+                var stable = 0;
+                var timer = setInterval(function () {
+                  var now = lastReplyText();
+                  if (now && now === last) { stable++; } else { stable = 0; }
+                  last = now;
+                  if (stable >= 4) {
+                    clearInterval(timer);
+                    Aura.onReply(now);
+                  }
+                }, 1000);
+              }, 600);
+            };
+          })();
+          EOF_BRIDGE
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraCore-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          
