@@ -428,3 +428,9 @@ jobs:
             .card h3 { font-size:11px; letter-spacing:2px; color:var(--cyan); text-transform:uppercase; margin-bottom:10px; transform:translateZ(10px); }
             .orb3d { width:150px; height:150px; margin:34px auto 38px; position:relative; transform-style:preserve-3d; animation:float 4s ease-in-out infinite; }
             .core { position:absolute; inset:38px; border-radius:50%; background:radial-gradien
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: app-release
+        path: app/build/outputs/apk/release/app-release.apk
+
